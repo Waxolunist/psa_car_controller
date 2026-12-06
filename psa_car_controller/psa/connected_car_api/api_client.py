@@ -174,7 +174,7 @@ class ApiClient(object):
             return (return_data)
         else:
             return (return_data, response_data.status,
-                    response_data.getheaders())
+                    response_data.headers)
 
     def sanitize_for_serialization(self, obj):
         """Builds a JSON POST object.
