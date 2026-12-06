@@ -101,7 +101,7 @@ build_image() {
     [ -f dist/psa_car_controller-0.0.0-py3-none-any.whl ] || fail "Expected wheel not found in dist/"
 
     step "Building $IMAGE for $PLATFORM"
-    docker buildx build --platform "$PLATFORM" --tag "$IMAGE" --load --file Dockerfile . >&2 \
+    docker buildx build --pull --no-cache-filter runtime --platform "$PLATFORM" --tag "$IMAGE" --load --file Dockerfile . >&2 \
         || fail "Image build failed"
 
     local arch

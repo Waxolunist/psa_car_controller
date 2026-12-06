@@ -14,12 +14,13 @@ RUN pip3 install --break-system-packages --no-cache-dir psa_car_controller-${PSA
     mkdir /scipy && cp -a /usr/lib/python3/dist-packages/scipy /usr/lib/python3/dist-packages/scipy-*.dist-info /scipy/
 EXPOSE 5000
 
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim AS runtime
 ARG PYTHON_DEP
 ARG SCIPY_RUNTIME_DEP
 WORKDIR /config
 ENV PSACC_BASE_PATH=/ PSACC_PORT=5000 PSACC_OPTIONS="-c -r --web-conf" PSACC_CONFIG_DIR="/config" PYTHONPATH="/app"
 RUN  apt-get update && \
+     apt-get upgrade -y && \
      apt-get install -y --no-install-recommends $PYTHON_DEP $SCIPY_RUNTIME_DEP curl && \
      apt-get clean && \
      rm -rf /var/lib/apt/lists/*
