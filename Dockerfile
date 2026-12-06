@@ -21,7 +21,7 @@ WORKDIR /config
 ENV PSACC_BASE_PATH=/ PSACC_PORT=5000 PSACC_OPTIONS="-c -r --web-conf" PSACC_CONFIG_DIR="/config" PYTHONPATH="/app"
 RUN  apt-get update && \
      apt-get upgrade -y && \
-     apt-get install -y --no-install-recommends $PYTHON_DEP $SCIPY_RUNTIME_DEP curl && \
+     apt-get install -y --no-install-recommends $PYTHON_DEP $SCIPY_RUNTIME_DEP curl libatomic1 && \
      apt-get clean && \
      rm -rf /var/lib/apt/lists/*
 COPY --from=builder /scipy/ /usr/lib/python3/dist-packages/
@@ -29,9 +29,11 @@ COPY --from=builder /usr/local/lib /usr/local/lib
 COPY --from=builder /usr/local/bin/  /usr/local/bin/
 
 # Install the Chromium headless shell and its dependencies (Playwright is not installed on armv7)
-RUN (command -v playwright >/dev/null && \
-     playwright install --with-deps --only-shell chromium || \
-     echo "Playwright not available on this architecture, headless auth will use manual fallback") && \
+RUN (if command -v playwright >/dev/null; then \
+         playwright install --with-deps --only-shell chromium; \
+     else \
+         echo "Playwright not available on this architecture, headless auth will use manual fallback"; \
+     fi) && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
