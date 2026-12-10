@@ -1,7 +1,9 @@
 # Build the image that runs on the Raspberry Pi (see scripts/home-image.sh).
 # Deploying it is done from the raspberry repository: ./pi release peugeot
 
-.PHONY: test image image-name
+export REGISTRY ?=
+
+.PHONY: test image image-name push
 
 test:
 	@scripts/home-image.sh test
@@ -13,3 +15,6 @@ image:
 
 image-name:
 	@scripts/home-image.sh name
+
+push:
+	@scripts/home-image.sh push
