@@ -7,18 +7,22 @@
 #   scripts/home-image.sh test     run the unit tests in a python container
 #   scripts/home-image.sh image    build the wheel and the linux/arm64 image
 #   scripts/home-image.sh name     print the image name and exit
+#   scripts/home-image.sh push     push the image to $REGISTRY, releases only
 #
 # The image is the upstream release tag this checkout is sitting on plus the
-# local commits on top of it, tagged psa-car-controller:<tag>-local so it can
-# never be confused with the official flobz/psa_car_controller images.
-# Shipping and deploying it is done from the raspberry repository:
-# ./pi release peugeot.
+# local commits on top of it. With REGISTRY set it is
+# <registry>/psa-car-controller:<upstream version>-<revision>, from the git tag
+# home-<upstream version>-<revision> on the commit. Never tag a release of this
+# fork v*: that starts upstream's publishing workflow. Without REGISTRY it is
+# psa-car-controller:<tag>-local. Releasing and deploying it is done from the
+# raspberry repository: ./pi release peugeot.
 #
 # The tests are not run on the host: macOS Pythons are often linked against
 # the system SQLite, which is not built thread-safe, and the app refuses to
 # open its database there. Downloads are cached in the psacc-test-cache volume.
 #
 # Environment overrides:
+#   REGISTRY     registry host to name and push the image for (default: none)
 #   PLATFORM     target platform          (default: linux/arm64)
 #   TEST_IMAGE   image the tests run in   (default: python:3.11-slim)
 
@@ -30,11 +34,23 @@ SRC_DIR="$(pwd)"
 PLATFORM="${PLATFORM:-linux/arm64}"
 TEST_IMAGE="${TEST_IMAGE:-python:3.11-slim}"
 
-BASE_TAG="$(git describe --tags --abbrev=0 2>/dev/null || echo v0.0.0)"
+BASE_TAG="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || echo v0.0.0)"
 COMMIT="$(git rev-parse --short HEAD)"
-IMAGE="psa-car-controller:${BASE_TAG}-local"
+RELEASE="$(git describe --tags --exact-match --match "home-${BASE_TAG#v}-[0-9]*" 2>/dev/null | sed 's/^home-//')" || RELEASE=""
+DIRTY=""
+[ -z "$(git status --porcelain --untracked-files=no)" ] || { DIRTY="-dirty"; RELEASE=""; }
+REGISTRY="${REGISTRY:-}"
+if [ -n "$REGISTRY" ]; then
+    IMAGE="$REGISTRY/psa-car-controller:${RELEASE:-$COMMIT$DIRTY}"
+else
+    IMAGE="psa-car-controller:${BASE_TAG}-local"
+fi
 # pyproject.toml always declares 0.0.0; the web UI shows the wheel's version.
-PSACC_VERSION="${BASE_TAG#v}+local.${COMMIT}"
+if [ -n "$RELEASE" ]; then
+    PSACC_VERSION="${RELEASE%-*}+home.${RELEASE##*-}"
+else
+    PSACC_VERSION="${BASE_TAG#v}+local.${COMMIT}"
+fi
 
 step() { printf '\n\033[1m==> %s\033[0m\n' "$*" >&2; }
 fail() { printf '\033[31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
@@ -79,7 +95,7 @@ run_tests() {
 # before building, then rename the wheel to the 0.0.0 filename the Dockerfile
 # expects. The build runs on a copy, so pyproject.toml is left untouched.
 build_image() {
-    if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    if [ -n "$DIRTY" ]; then
         echo "WARNING: uncommitted changes in $SRC_DIR will be baked into the image." >&2
     fi
 
@@ -110,9 +126,17 @@ build_image() {
     echo "  built $IMAGE ($arch, version $PSACC_VERSION)" >&2
 }
 
+push_image() {
+    [ -n "$REGISTRY" ] || fail "Set REGISTRY=<host>"
+    [ -n "$RELEASE" ] || fail "Not on a clean home-${BASE_TAG#v}-<revision> tag, refusing to push $IMAGE"
+    step "Pushing $IMAGE"
+    docker push "$IMAGE" >&2 || fail "Push failed"
+}
+
 case "${1:-}" in
     test)  docker_ok; run_tests ;;
     image) docker_ok; build_image ;;
     name)  echo "$IMAGE" ;;
-    *)     echo "Usage: $0 test|image|name" >&2; exit 2 ;;
+    push)  docker_ok; push_image ;;
+    *)     echo "Usage: $0 test|image|name|push" >&2; exit 2 ;;
 esac
