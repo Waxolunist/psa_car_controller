@@ -24,7 +24,7 @@
 # Environment overrides:
 #   REGISTRY     registry host to name and push the image for (default: none)
 #   PLATFORM     target platform          (default: linux/arm64)
-#   TEST_IMAGE   image the tests run in   (default: python:3.11-slim)
+#   TEST_IMAGE   image the tests run in   (default: python:3.13-slim)
 
 set -euo pipefail
 
@@ -32,7 +32,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 SRC_DIR="$(pwd)"
 
 PLATFORM="${PLATFORM:-linux/arm64}"
-TEST_IMAGE="${TEST_IMAGE:-python:3.11-slim}"
+TEST_IMAGE="${TEST_IMAGE:-python:3.13-slim}"
 
 BASE_TAG="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || echo v0.0.0)"
 COMMIT="$(git rev-parse --short HEAD)"
@@ -100,12 +100,12 @@ build_image() {
     fi
 
     step "Building the Python wheel $PSACC_VERSION (containerised Poetry)"
-    rm -rf dist && mkdir -p dist
+    mkdir -p dist
     docker run --rm \
         -v "$SRC_DIR":/src:ro \
         -v "$SRC_DIR/dist":/out \
         -e PSACC_VERSION="$PSACC_VERSION" \
-        python:3.11-slim \
+        python:3.13-slim \
         bash -c '
             set -e
             cp -a /src /work && cd /work && rm -rf .venv dist

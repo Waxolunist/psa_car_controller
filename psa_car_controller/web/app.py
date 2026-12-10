@@ -65,7 +65,7 @@ def config_flask(title, base_path, debug: bool, host, port, reloader=False,
     try:
         lang = locale.getlocale()[0].split("_")[0]
         locale.setlocale(locale.LC_TIME, ".".join(locale.getlocale()))  # make sure LC_TIME is set
-        if lang != "en":
+        if lang not in ("en", "C"):
             locale_url = [f"https://cdn.plot.ly/plotly-locale-{lang}-latest.js"]
         else:
             locale_url = None
