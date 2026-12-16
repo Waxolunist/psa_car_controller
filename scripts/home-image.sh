@@ -6,6 +6,8 @@
 # Usage (normally through the Makefile):
 #   scripts/home-image.sh test     run the unit tests in a python container
 #   scripts/home-image.sh image    build the wheel and the linux/arm64 image
+#   scripts/home-image.sh test-image
+#                                  run the unit tests inside the built image
 #   scripts/home-image.sh name     print the image name and exit
 #   scripts/home-image.sh push     push the image to $REGISTRY, releases only
 #
@@ -33,6 +35,7 @@ SRC_DIR="$(pwd)"
 
 PLATFORM="${PLATFORM:-linux/arm64}"
 TEST_IMAGE="${TEST_IMAGE:-python:3.13-slim}"
+TEST_ONLY_PACKAGES="deepdiff greenery orderly-set"
 
 BASE_TAG="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || echo v0.0.0)"
 COMMIT="$(git rev-parse --short HEAD)"
@@ -126,6 +129,39 @@ build_image() {
     echo "  built $IMAGE ($arch, version $PSACC_VERSION)" >&2
 }
 
+test_image() {
+    step "Running the unit tests inside $IMAGE"
+    docker image inspect "$IMAGE" >/dev/null 2>&1 || fail "$IMAGE does not exist, run make image first"
+    local log
+    log="$(mktemp "${TMPDIR:-/tmp}/psacc-image-tests.XXXXXX")"
+    local requirements
+    requirements="$(awk -F'"' -v wanted=" $TEST_ONLY_PACKAGES " '
+        /^name = / { name = $2 }
+        /^version = / && index(wanted, " " name " ") { print name "==" $2 }
+    ' poetry.lock)"
+    if docker run --rm "$TEST_IMAGE" \
+        bash -c '
+            set -e
+            pip install --quiet --root-user-action=ignore --no-deps --target /packages "$@" >&2
+            tar -c -C /packages .
+        ' install $requirements 2>"$log" | docker run --rm -i --platform "$PLATFORM" \
+        -v "$SRC_DIR/tests":/src/tests:ro \
+        -e PYTHONWARNINGS=ignore \
+        "$IMAGE" \
+        bash -c '
+            set -e
+            mkdir /work && tar -x -C /work && cp -a /src/tests /work && cd /work
+            python3 -m unittest
+        ' >>"$log" 2>&1; then
+        grep -E '^Ran [0-9]+ tests' "$log" | sed 's/^/  /' >&2
+        echo "  OK" >&2
+        rm -f "$log"
+    else
+        grep -E '^(ERROR|FAIL):|^Ran [0-9]+ tests|^FAILED|Error' "$log" | head -30 | sed 's/^/  /' >&2 || true
+        fail "Unit tests failed inside the image. Full output: $log"
+    fi
+}
+
 push_image() {
     [ -n "$REGISTRY" ] || fail "Set REGISTRY=<host>"
     [ -n "$RELEASE" ] || fail "Not on a clean home-${BASE_TAG#v}-<revision> tag, refusing to push $IMAGE"
@@ -136,7 +172,8 @@ push_image() {
 case "${1:-}" in
     test)  docker_ok; run_tests ;;
     image) docker_ok; build_image ;;
+    test-image) docker_ok; test_image ;;
     name)  echo "$IMAGE" ;;
     push)  docker_ok; push_image ;;
-    *)     echo "Usage: $0 test|image|name|push" >&2; exit 2 ;;
+    *)     echo "Usage: $0 test|image|test-image|name|push" >&2; exit 2 ;;
 esac
