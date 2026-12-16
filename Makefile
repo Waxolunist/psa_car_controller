@@ -3,7 +3,7 @@
 
 export REGISTRY ?=
 
-.PHONY: test image image-name push
+.PHONY: test image test-image image-name push
 
 test:
 	@scripts/home-image.sh test
@@ -12,6 +12,9 @@ test:
 image:
 	@[ "$(SKIP_TESTS)" = "1" ] || scripts/home-image.sh test
 	@scripts/home-image.sh image
+
+test-image:
+	@scripts/home-image.sh test-image
 
 image-name:
 	@scripts/home-image.sh name
