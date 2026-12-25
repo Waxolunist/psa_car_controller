@@ -4,6 +4,8 @@ Before, the expired access token stayed set, so every API call went to PSA, got 
 tried to refresh, failed again and answered 502 or, once the refresh was rate limited,
 500 with a traceback, every two minutes until someone noticed.
 """
+import socket
+import threading
 import time
 import unittest
 from http import HTTPStatus
@@ -12,7 +14,7 @@ from unittest.mock import MagicMock, patch
 from oauth2_client.credentials_manager import OAuthError, ServiceInformation
 from requests import RequestException
 
-from psa_car_controller.common.utils import AuthenticationRequiredException, RateLimitException
+from psa_car_controller.common.utils import AuthenticationRequiredException, RateLimitException, rate_limit
 from psa_car_controller.psa.connected_car_api.rest import ApiException
 from psa_car_controller.psa.oauth import (OpenIdCredentialManager, Oauth2PSACCApiConfig, OauthAPIClient,
                                           REJECTED_GRANT_RETRY_DELAY)
@@ -144,6 +146,74 @@ class TestRateLimitedRefresh(unittest.TestCase):
         with patch.object(OauthAPIClient, "_ApiClient__call_api", side_effect=unauthorized):
             with self.assertRaises(ApiException):
                 OauthAPIClient(config).call_api("/user", "GET")
+
+
+class TestUnauthorizedApi(unittest.TestCase):
+
+    def call(self, client, **call_api):
+        with patch.object(OauthAPIClient, "_ApiClient__call_api", **call_api):
+            return OauthAPIClient(client.api_config).call_api("/user", "GET")
+
+    def get_client_without_refresh(self):
+        client = get_client(get_manager())
+        client.api_config.set_refresh_callback(MagicMock(side_effect=RateLimitException("refresh_token_now")))
+        return client
+
+    def test_a_401_without_refresh_makes_the_api_unusable_but_not_refused(self):
+        client = self.get_client_without_refresh()
+        with self.assertRaises(ApiException):
+            self.call(client, side_effect=ApiException(status=401, reason="Unauthorized"))
+        self.assertFalse(client.is_api_usable())
+        self.assertTrue(client.is_authenticated())
+
+    def test_the_next_answer_makes_it_usable_again(self):
+        client = self.get_client_without_refresh()
+        client.api_config.unauthorized = True
+        self.call(client, return_value="answer")
+        self.assertTrue(client.is_api_usable())
+
+    def test_a_server_error_keeps_it_usable(self):
+        client = self.get_client_without_refresh()
+        with self.assertRaises(ApiException):
+            self.call(client, side_effect=ApiException(status=500, reason="Internal Server Error"))
+        self.assertTrue(client.is_api_usable())
+
+
+class TestStalledTokenServer(unittest.TestCase):
+
+    def test_a_refresh_gives_up(self):
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            manager = get_manager()
+            manager.refresh_token = "refresh-token"
+            manager.service_information.token_service = f"http://127.0.0.1:{server.getsockname()[1]}/token"
+            with patch("psa_car_controller.psa.oauth.TIMEOUT_IN_S", 0.1), \
+                    patch("psa_car_controller.psa.oauth.time.sleep"):
+                worker = threading.Thread(target=refresh, args=(manager,), daemon=True)
+                worker.start()
+                worker.join(5)
+                self.assertFalse(worker.is_alive())
+        self.assertIsInstance(manager.last_refresh_error, RequestException)
+        self.assertFalse(manager.needs_login)
+
+
+class TestRateLimit(unittest.TestCase):
+
+    def test_a_call_that_never_returns_gives_its_slot_back(self):
+        blocked = threading.Event()
+        self.addCleanup(blocked.set)
+
+        @rate_limit(1, 0.2)
+        def call(wait):
+            if wait:
+                blocked.wait()
+            return True
+
+        threading.Thread(target=call, args=(True,), daemon=True).start()
+        time.sleep(0.05)
+        with self.assertRaises(RateLimitException):
+            call(False)
+        time.sleep(0.4)
+        self.assertTrue(call(False))
 
 
 if __name__ == '__main__':

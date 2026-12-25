@@ -9,6 +9,7 @@ from http import HTTPStatus
 from typing import Optional
 
 from oauth2_client.credentials_manager import CredentialManager, OAuthError, ServiceInformation
+import requests
 from requests import Response, RequestException
 
 from psa_car_controller.common.utils import rate_limit, RateLimitException, TIMEOUT_IN_S
@@ -89,6 +90,22 @@ class OpenIdCredentialManager(CredentialManager):
     def rejected_grant_retry_due(self) -> bool:
         return self.needs_login and time.monotonic() - self.grant_rejected_at >= REJECTED_GRANT_RETRY_DELAY
 
+    def _token_request(self, request_parameters: dict, refresh_token_mandatory: bool):
+        headers = self._token_request_headers(request_parameters["grant_type"])
+        if self.service_information.public_api:
+            request_parameters["client_id"] = self.service_information.client_id
+        else:
+            headers["Authorization"] = self.service_information.authorization_header
+        response = requests.post(self.service_information.token_service,
+                                 data=request_parameters,
+                                 headers=headers,
+                                 proxies=self.proxies,
+                                 verify=self.service_information.verify,
+                                 timeout=TIMEOUT_IN_S)
+        if response.status_code != HTTPStatus.OK.value:
+            self._handle_bad_response(response)
+        self._process_token_response(response.json(), refresh_token_mandatory)
+
     def _process_token_response(self, token_response: dict, refresh_token_mandatory: bool):
         super()._process_token_response(token_response, refresh_token_mandatory)
         # a new login or a successful refresh: the grant is good again
@@ -140,6 +157,7 @@ class Oauth2PSACCApiConfig(connected_car_api.Configuration):
     def __init__(self):
         super().__init__()
         self.refresh_callback = lambda: True
+        self.unauthorized = False
 
     def set_refresh_callback(self, callback):
         self.refresh_callback = callback
@@ -157,12 +175,14 @@ class OauthAPIClient(ApiClient):
         for attempt in range(0, 2):
             try:
                 if not async_req:
-                    return self._ApiClient__call_api(resource_path, method,
-                                                     path_params, query_params, header_params,
-                                                     body, post_params, files,
-                                                     response_type, auth_settings,
-                                                     _return_http_data_only, collection_formats,
-                                                     _preload_content, _request_timeout)
+                    result = self._ApiClient__call_api(resource_path, method,
+                                                       path_params, query_params, header_params,
+                                                       body, post_params, files,
+                                                       response_type, auth_settings,
+                                                       _return_http_data_only, collection_formats,
+                                                       _preload_content, _request_timeout)
+                    self.configuration.unauthorized = False
+                    return result
                 return self.pool.apply_async(self.__call_api, (resource_path,
                                                                method, path_params, query_params,
                                                                header_params, body,
@@ -172,6 +192,7 @@ class OauthAPIClient(ApiClient):
                                                                collection_formats,
                                                                _preload_content, _request_timeout))
             except ApiException as e:
+                self.configuration.unauthorized = e.status == HTTPStatus.UNAUTHORIZED.value
                 if attempt == 1 or e.reason != 'Unauthorized' or not self.__refresh():
                     raise e
             return None

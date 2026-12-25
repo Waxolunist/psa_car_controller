@@ -14,14 +14,11 @@ def rate_limit(limit, every):
         @wraps(func)
         def wrapper(*args, **kwargs):
             if semaphore.acquire(blocking=False):  # pylint: disable=consider-using-with
-                try:
-                    return func(*args, **kwargs)
-                finally:  # don't catch but ensure semaphore release
-                    timer = Timer(every, semaphore.release)
-                    timer.daemon = True
-                    timer.start()
-            else:
-                raise RateLimitException(func.__name__)
+                timer = Timer(every, semaphore.release)
+                timer.daemon = True
+                timer.start()
+                return func(*args, **kwargs)
+            raise RateLimitException(func.__name__)
 
         return wrapper
 
