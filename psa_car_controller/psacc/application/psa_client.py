@@ -86,6 +86,9 @@ class PSAClient:
     def is_authenticated(self) -> bool:
         return bool(self.manager.access_token) and not self.manager.needs_login
 
+    def is_api_usable(self) -> bool:
+        return self.is_authenticated() and not self.api_config.unauthorized
+
     def api(self) -> VehiclesApi:
         if self.manager.rejected_grant_retry_due():
             try:
